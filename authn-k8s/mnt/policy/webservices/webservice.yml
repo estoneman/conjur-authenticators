@@ -1,0 +1,46 @@
+---
+# =================================================
+# == Enroll a Kubernetes authentication service
+# =================================================
+- !policy
+  id: conjur/authn-k8s/arod05
+  annotations:
+    description: K8s Authenticator policy definitions
+
+  body:
+  # vars for ocp/k8s api url & access creds
+  - !variable kubernetes/service-account-token
+  - !variable kubernetes/ca-cert
+  - !variable kubernetes/api-url
+
+  # vars for CA for this service ID
+  - !variable ca/cert
+  - !variable ca/key
+
+  - !webservice
+    annotations:
+      description: Authenticator service for K8s cluster arod05
+
+  # Create 'consumers' group
+  - !group consumers
+
+  # Grant consumers group role authentication privileges
+  - !permit
+    role: !group consumers
+    privilege: [ read, authenticate ]
+    resource: !webservice
+
+  - !webservice
+    id: status
+    annotations:
+      description: Service to check authenticator status
+
+  - !group
+    id: operators
+    annotations:
+      description: Group of users who can check the status of the authenticator
+
+  - !permit
+    role: !group operators
+    privilege: [ read ]
+    resource: !webservice status

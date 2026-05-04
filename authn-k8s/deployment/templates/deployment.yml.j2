@@ -1,0 +1,207 @@
+---
+{%- if conjurSetupMethod == 'secrets-provider-for-k8s' %}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: {{ app }}
+  name: {{ app }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ app }}
+  replicas: 1
+  template:
+    metadata:
+      annotations:
+        conjur.org/container-mode: sidecar
+        conjur.org/secrets-refresh-enabled: "true"
+        conjur.org/secrets-refresh-interval: 60s
+      labels:
+        app: {{ app }}
+    spec:
+      serviceAccountName: {{ app }}
+      containers:
+      - name: {{ app }}
+        image: "nginx:alpine"
+        imagePullPolicy: IfNotPresent 
+        livenessProbe:
+          exec:
+            command:
+              - "/conjur/status/conjur-secrets-unchanged.sh"
+          failureThreshold: 1
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 1
+        ports:
+          - containerPort: 8080
+        env:
+          {%- for item in secrets %}
+          - name: {{ item | upper }}
+            valueFrom:
+              secretKeyRef:
+                name: {{ app }}-secrets
+                key: {{ item }}
+          {%- endfor %}
+          # TODO, templatize this (just do it)
+        volumeMounts:
+          - mountPath: /conjur/status
+            name: conjur-status
+          - mountPath: /tmp/{{ app }}-secrets
+            name: {{ app }}-secrets-vol
+      - image: cyberark/secrets-provider-for-k8s
+        imagePullPolicy: Always
+        name: cyberark-secrets-provider-for-k8s
+        lifecycle:
+          postStart:
+            exec:
+              command:
+                - "/usr/local/bin/conjur-secrets-provided.sh"
+        env:
+          - name: CONJUR_AUTHN_LOGIN
+            value: host/{{ app }}
+          - name: CONTAINER_MODE
+            value: sidecar
+          - name: MY_POD_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: MY_POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: K8S_SECRETS
+            value: {{ app }}-secrets
+          - name: SECRETS_DESTINATION
+            value: k8s_secrets
+        envFrom:
+          - configMapRef:
+              name: conjur-connect
+        volumeMounts:
+        - mountPath: /run/conjur
+          name: conjur-access-token
+        - mountPath: /etc/conjur/ssl
+          name: conjur-certs
+        - mountPath: /conjur/podinfo
+          name: podinfo
+        - mountPath: /conjur/status
+          name: conjur-status
+      volumes:
+      - emptyDir:
+          medium: Memory
+        name: conjur-access-token
+      - emptyDir:
+          medium: Memory
+        name: conjur-certs
+      - downwardAPI:
+          defaultMode: 420
+          items:
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.annotations
+            path: annotations
+        name: podinfo
+      - emptyDir:
+          medium: Memory
+        name: conjur-status
+      - name: {{ app }}-secrets-vol
+        secret:
+          defaultMode: 420
+          secretName: {{ app }}-secrets
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ app }}-secrets-access
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: [ "get", "update" ]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ app }}-secrets-access-binding
+subjects:
+  - kind: ServiceAccount
+    namespace: {{ namespace }}
+    name: {{ app }}
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: {{ app }}-secrets-access
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ app }}-secrets
+type: Opaque
+data:
+  DBName: bXlhcHBEQg==
+stringData:
+  conjur-map: |-
+    {%- for item in secrets %}
+    {{ item }}: {{ app }}/{{ item }}
+    {%- endfor %}
+{%- elif conjurSetupMethod == 'k8s-authenticator-client' %}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: {{ app }}
+  name: {{ app }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ app }}
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: {{ app }}
+    spec:
+      serviceAccountName: {{ app }}
+      containers:
+        - name: {{ app }}
+          image: "nginx:alpine"
+          ports:
+            - containerPort: 8080
+          envFrom:
+          - configMapRef:
+              name: conjur-connect
+          volumeMounts:
+          - mountPath: /run/conjur
+            name: conjur-access-token
+            readOnly: true
+
+      initContainers:
+        - image: cyberark/conjur-authn-k8s-client
+          imagePullPolicy: Always
+          name: authenticator
+          env:
+            - name: CONJUR_AUTHN_LOGIN
+              value: host/{{ app }}
+            - name: CONTAINER_MODE
+              value: init
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: MY_POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+          envFrom:
+            - configMapRef:
+                name: conjur-connect
+          volumeMounts:
+            - mountPath: /run/conjur
+              name: conjur-access-token
+      volumes:
+        - name: conjur-access-token
+          emptyDir:
+            medium: Memory
+
+{%- endif %}

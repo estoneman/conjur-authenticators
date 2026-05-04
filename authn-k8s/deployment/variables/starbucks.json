@@ -1,0 +1,8 @@
+{
+    "app": "starbucks",
+    "namespace": "starbucks",
+    "conjurSetupMethod": "secrets-provider-for-k8s",
+    "secrets": [
+        "wifiPassword"
+    ]
+}

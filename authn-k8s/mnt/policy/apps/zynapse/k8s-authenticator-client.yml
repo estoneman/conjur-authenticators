@@ -1,0 +1,12 @@
+---
+- !host
+  id: zynapse
+  annotations:
+    authn-k8s/namespace: zyn
+    authn-k8s/service-account: zynapse
+   
+- !grant
+  roles:
+  - !group conjur/authn-k8s/arod05/consumers
+  members:
+  - !host zynapse

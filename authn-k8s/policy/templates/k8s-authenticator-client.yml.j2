@@ -1,0 +1,12 @@
+---
+- !host
+  id: {{ app }}
+  annotations:
+    authn-k8s/namespace: {{ namespace }}
+    authn-k8s/service-account: {{ app }}
+   
+- !grant
+  roles:
+  - !group conjur/authn-k8s/{{ serviceId }}/consumers
+  members:
+  - !host {{ app }}

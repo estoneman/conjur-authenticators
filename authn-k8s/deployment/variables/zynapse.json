@@ -1,0 +1,9 @@
+{
+    "app": "zynapse",
+    "namespace": "zyn",
+    "conjurSetupMethod": "secrets-provider-for-k8s",
+    "secrets": [
+        "apiKey",
+        "dbPassword"
+    ]
+}

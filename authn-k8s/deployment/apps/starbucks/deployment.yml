@@ -1,0 +1,142 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: starbucks
+  name: starbucks
+spec:
+  selector:
+    matchLabels:
+      app: starbucks
+  replicas: 1
+  template:
+    metadata:
+      annotations:
+        conjur.org/container-mode: sidecar
+        conjur.org/secrets-refresh-enabled: "true"
+        conjur.org/secrets-refresh-interval: 60s
+      labels:
+        app: starbucks
+    spec:
+      serviceAccountName: starbucks
+      containers:
+      - name: starbucks
+        image: "nginx:alpine"
+        imagePullPolicy: IfNotPresent 
+        livenessProbe:
+          exec:
+            command:
+              - "/conjur/status/conjur-secrets-unchanged.sh"
+          failureThreshold: 1
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          successThreshold: 1
+          timeoutSeconds: 1
+        ports:
+          - containerPort: 8080
+        env:
+          - name: WIFIPASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: starbucks-secrets
+                key: wifiPassword
+          # TODO, templatize this (just do it)
+        volumeMounts:
+          - mountPath: /conjur/status
+            name: conjur-status
+          - mountPath: /tmp/starbucks-secrets
+            name: starbucks-secrets-vol
+      - image: cyberark/secrets-provider-for-k8s
+        imagePullPolicy: Always
+        name: cyberark-secrets-provider-for-k8s
+        lifecycle:
+          postStart:
+            exec:
+              command:
+                - "/usr/local/bin/conjur-secrets-provided.sh"
+        env:
+          - name: CONJUR_AUTHN_LOGIN
+            value: host/starbucks
+          - name: CONTAINER_MODE
+            value: sidecar
+          - name: MY_POD_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+          - name: MY_POD_NAMESPACE
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.namespace
+          - name: K8S_SECRETS
+            value: starbucks-secrets
+          - name: SECRETS_DESTINATION
+            value: k8s_secrets
+        envFrom:
+          - configMapRef:
+              name: conjur-connect
+        volumeMounts:
+        - mountPath: /run/conjur
+          name: conjur-access-token
+        - mountPath: /etc/conjur/ssl
+          name: conjur-certs
+        - mountPath: /conjur/podinfo
+          name: podinfo
+        - mountPath: /conjur/status
+          name: conjur-status
+      volumes:
+      - emptyDir:
+          medium: Memory
+        name: conjur-access-token
+      - emptyDir:
+          medium: Memory
+        name: conjur-certs
+      - downwardAPI:
+          defaultMode: 420
+          items:
+          - fieldRef:
+              apiVersion: v1
+              fieldPath: metadata.annotations
+            path: annotations
+        name: podinfo
+      - emptyDir:
+          medium: Memory
+        name: conjur-status
+      - name: starbucks-secrets-vol
+        secret:
+          defaultMode: 420
+          secretName: starbucks-secrets
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: starbucks-secrets-access
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: [ "get", "update" ]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: starbucks-secrets-access-binding
+subjects:
+  - kind: ServiceAccount
+    namespace: starbucks
+    name: starbucks
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: starbucks-secrets-access
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: starbucks-secrets
+type: Opaque
+data:
+  DBName: bXlhcHBEQg==
+stringData:
+  conjur-map: |-
+    wifiPassword: starbucks/wifiPassword
