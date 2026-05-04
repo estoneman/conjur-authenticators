@@ -1,0 +1,3 @@
+*.pem
+.apikeys
+authn-k8s/conjur-config-namespace-prep
